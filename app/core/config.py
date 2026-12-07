@@ -1,40 +1,63 @@
+import os
+from pydantic_settings import BaseSettings, SettingsConfigDict
 import hvac
-from pydantic_settings import BaseSettings
+
 
 class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
     APP_NAME: str = "Polyglot Commerce - Deals API"
     PORT: int = 8082
-    
-    # These will be dynamically overwritten by Vault, but have safe local development defaults
-    MONGO_URI: str = "mongodb://admin:supersecretpassword@localhost:27017"
+    MONGO_URI: str = "mongodb://localhost:27017"
     DATABASE_NAME: str = "deals_db"
     GLOBAL_OVERRIDE_SECRET: str = "local_development_fallback_secret"
+    VAULT_ADDR: str = "http://localhost:8200"
+    VAULT_TOKEN: str = ""
 
     def load_secrets_from_vault(self):
+        if not self.VAULT_TOKEN:
+            print("[VAULT] VAULT_TOKEN is missing. Using local fallback values.")
+            return
+
         try:
-            # Connect to the local HashiCorp Vault container we are spinning up
-            client = hvac.Client(url='http://localhost:8200', token='master-vault-token-2026')
-            
-            if client.is_authenticated():
-                # Read configuration from the secure Key-Value path
-                vault_response = client.secrets.kv.v1.read_secret(
-                    path='deals-api/config',
-                    mount_point='secret'
-                )
-                
-                secrets = vault_response['data']
-                
-                # Dynamically inject the credentials into our runtime memory
-                self.MONGO_URI = secrets.get("MONGO_URI", self.MONGO_URI)
-                self.DATABASE_NAME = secrets.get("DATABASE_NAME", self.DATABASE_NAME)
-                self.GLOBAL_OVERRIDE_SECRET = secrets.get("GLOBAL_OVERRIDE_SECRET", self.GLOBAL_OVERRIDE_SECRET)
-                print("🔒 [VAULT] Successfully bootstrapped environment configurations from HashiCorp Vault!")
-            else:
-                print("⚠️ [VAULT] Authentication failed. Using local fallback environment parameters.")
-                
-        except Exception as e:
-            print(f"⚠️ [VAULT] Could not connect to Vault service ({e}). Operating with local sandbox fallback properties.")
+            client = hvac.Client(
+                url=self.VAULT_ADDR,
+                token=self.VAULT_TOKEN,
+            )
+
+            if not client.is_authenticated():
+                print("[VAULT] Authentication failed. Using local fallback values.")
+                return
+
+            vault_response = client.secrets.kv.v2.read_secret_version(
+                path="deals-api/config",
+                mount_point="secret",
+            )
+
+            secrets = vault_response["data"]["data"]
+
+            self.MONGO_URI = secrets.get("MONGO_URI", self.MONGO_URI)
+            self.DATABASE_NAME = secrets.get(
+                "DATABASE_NAME",
+                self.DATABASE_NAME,
+            )
+            self.GLOBAL_OVERRIDE_SECRET = secrets.get(
+                "GLOBAL_OVERRIDE_SECRET",
+                self.GLOBAL_OVERRIDE_SECRET,
+            )
+
+            print("[VAULT] Successfully bootstrapped configuration.")
+
+        except Exception as error:
+            print(
+                f"[VAULT] Could not connect to Vault. "
+                f"Using fallback values: {error}"
+            )
+
 
 settings = Settings()
-# Execute the bootstrap logic immediately on application import
 settings.load_secrets_from_vault()
