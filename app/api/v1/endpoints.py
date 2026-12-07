@@ -3,6 +3,8 @@ from app.models.campaign import CampaignModel, CampaignUpdateModel
 from app.core.database import db_engine
 from bson import ObjectId
 from datetime import datetime
+from pymongo.errors import PyMongoError
+from fastapi import HTTPException
 
 router = APIRouter()
 
@@ -28,10 +30,22 @@ async def create_marketing_campaign(campaign: CampaignModel):
 @router.get("/")
 async def get_all_active_campaigns():
     campaigns = []
-    cursor = db_engine.db["campaigns"].find()
-    async for document in cursor:
-        campaigns.append(campaign_helper(document))
-    return {"count": len(campaigns), "campaigns": campaigns}
+    try:
+        cursor = db_engine.db["campaigns"].find()
+
+        async for document in cursor:
+            campaigns.append(campaign_helper(document))
+
+    except PyMongoError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Database unavailable",
+        ) from error
+
+    return {
+        "count": len(campaigns),
+        "campaigns": campaigns,
+    }
 
 @router.get("/{campaign_id}")
 async def get_campaign_by_id(campaign_id: str):
